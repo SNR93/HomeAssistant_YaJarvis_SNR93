@@ -6,6 +6,9 @@ from pathlib import Path
 
 
 class ConfigFlowStub:
+    def __init__(self):
+        self.context = {}
+
     def __init_subclass__(cls, domain=None, **kwargs):
         super().__init_subclass__(**kwargs)
         cls.domain = domain
@@ -13,11 +16,11 @@ class ConfigFlowStub:
     async def async_set_unique_id(self, unique_id):
         self.unique_id = unique_id
 
-    def _abort_if_unique_id_configured(self):
+    def _abort_if_unique_id_configured(self, **kwargs):
         return None
 
-    def async_show_form(self, *, step_id):
-        return {"type": "form", "step_id": step_id}
+    def async_show_form(self, *, step_id, **kwargs):
+        return {"type": "form", "step_id": step_id, **kwargs}
 
     def async_create_entry(self, *, title, data):
         return {"type": "create_entry", "title": title, "data": data}
@@ -60,6 +63,48 @@ class ConfigFlowTests(unittest.TestCase):
             result,
             {"type": "create_entry", "title": "YaJarvis", "data": {}},
         )
+
+    def test_discovered_speaker_requires_confirmation(self):
+        flow = YaJarvisConfigFlow()
+
+        async def submit_confirmation():
+            discovered = await flow._async_step_discovered(
+                {
+                    "device_id": "speaker-123",
+                    "name": "Колонка кухня",
+                    "model": "lite",
+                    "protocol": "1",
+                    "host": "192.168.1.40",
+                    "port": 4021,
+                }
+            )
+            self.assertEqual(discovered["type"], "form")
+            self.assertEqual(discovered["step_id"], "confirm")
+            return await flow.async_step_confirm({})
+
+        result = asyncio.run(submit_confirmation())
+        self.assertEqual(result["type"], "create_entry")
+        self.assertEqual(result["title"], "Колонка кухня")
+        self.assertEqual(result["data"]["device_id"], "speaker-123")
+
+    def test_discovery_does_not_create_entry_without_confirmation(self):
+        flow = YaJarvisConfigFlow()
+
+        result = asyncio.run(
+            flow._async_step_discovered(
+                {
+                    "device_id": "speaker-123",
+                    "name": "Колонка кухня",
+                    "model": "lite",
+                    "protocol": "1",
+                    "host": "192.168.1.40",
+                    "port": 4021,
+                }
+            )
+        )
+
+        self.assertEqual(result["type"], "form")
+        self.assertEqual(result["step_id"], "confirm")
 
 
 if __name__ == "__main__":

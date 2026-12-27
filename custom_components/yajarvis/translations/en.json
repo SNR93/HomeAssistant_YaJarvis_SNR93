@@ -7,11 +7,15 @@
     "step": {
       "user": {
         "title": "Connect YaJarvis",
-        "description": "Add the integration. YaJarvis speakers on the local network will be discovered automatically."
+        "description": "Add the integration. Discovered speakers will appear in Home Assistant for confirmation."
       },
       "zeroconf": {
         "title": "YaJarvis speaker discovered",
-        "description": "The integration automatically registers YaJarvis speakers on the local network."
+        "description": "Home Assistant found a YaJarvis speaker. Confirm adding it on the next step."
+      },
+      "confirm": {
+        "title": "YaJarvis device discovered",
+        "description": "The speaker \"{name}\" was found. Confirm to add its device and voice notification entity."
       }
     }
   }

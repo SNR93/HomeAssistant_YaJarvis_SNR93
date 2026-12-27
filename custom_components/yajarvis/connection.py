@@ -46,6 +46,7 @@ class Speaker:
     pending: dict[str, asyncio.Future[dict[str, Any]]] | None = None
     write_lock: asyncio.Lock | None = None
     queued_notifications: int = 0
+    connection_error_logged: bool = False
 
 
 class SpeakerManager:
@@ -59,6 +60,17 @@ class SpeakerManager:
         self._platform_add: Any = None
 
     async def async_start(self) -> None:
+        device_id = self.entry.data.get("device_id")
+        if device_id:
+            self.add_speaker(
+                device_id,
+                self.entry.data.get("name") or f"YaJarvis {device_id[:8]}",
+                self.entry.data.get("model", ""),
+                self.entry.data["host"],
+                self.entry.data["port"],
+            )
+            return
+
         from homeassistant.components import zeroconf
 
         zc = await zeroconf.async_get_instance(self.hass)
@@ -104,9 +116,19 @@ class SpeakerManager:
             host = next((address for address in addresses if ":" not in address), None) or (addresses[0] if addresses else None)
             if not host:
                 return
+            if not self._is_already_configured(device_id):
+                return
             self.add_speaker(device_id, device_name or f"YaJarvis {device_id[:8]}", model, host, info.port)
         except (OSError, ValueError) as err:
             _LOGGER.debug("Ошибка чтения объявления YaJarvis: %s", err)
+
+    def _is_already_configured(self, device_id: str) -> bool:
+        """Разрешить старой общей записи только ранее добавленные колонки."""
+        if self.entry.data.get("first_device_id") == device_id:
+            return True
+        registry = async_get_device_registry(self.hass)
+        device = registry.async_get_device(identifiers={(DOMAIN, device_id)})
+        return bool(device and self.entry.entry_id in device.config_entries)
 
     @callback
     def add_speaker(self, device_id: str, name: str, model: str, host: str, port: int) -> None:
@@ -161,6 +183,7 @@ class SpeakerManager:
                     if info["result"].get("protocol") != PROTOCOL_VERSION:
                         raise ValueError("Несовместимая версия протокола")
                     speaker.available = True
+                    speaker.connection_error_logged = False
                     delay = 1.0
                     await self._refresh_entities()
                     request_tasks: set[asyncio.Task[None]] = set()
@@ -198,7 +221,15 @@ class SpeakerManager:
             except asyncio.CancelledError:
                 raise
             except (ClientError, asyncio.TimeoutError, ValueError, OSError) as err:
-                _LOGGER.debug("Соединение с колонкой %s: %s", speaker.name, err)
+                if not speaker.connection_error_logged:
+                    _LOGGER.warning(
+                        "Не удалось подключиться к YaJarvis «%s» по адресу %s:%s: %s",
+                        speaker.name,
+                        speaker.host,
+                        speaker.port,
+                        err,
+                    )
+                    speaker.connection_error_logged = True
             finally:
                 speaker.socket = None
                 speaker.available = False
