@@ -59,9 +59,9 @@ class SpeakerManager:
         self._platform_add: Any = None
 
     async def async_start(self) -> None:
-        from homeassistant.components.zeroconf import async_get_async_instance
+        from homeassistant.components import zeroconf
 
-        zc = await async_get_async_instance(self.hass)
+        zc = await zeroconf.async_get_instance(self.hass)
         self._browser = AsyncServiceBrowser(zc, [SERVICE_TYPE], handlers=[self._service_changed])
 
     async def async_stop(self) -> None:

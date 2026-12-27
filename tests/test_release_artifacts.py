@@ -41,6 +41,14 @@ class ReleaseArtifactTests(unittest.TestCase):
                         self.assertIsNone(archive.testzip())
                         if component == "HomeAssistant":
                             self.assertIn("yajarvis/manifest.json", archive.namelist())
+                            if version == current_versions[component]:
+                                integration_manifest = json.loads(
+                                    archive.read("yajarvis/manifest.json")
+                                )
+                                self.assertIn("zeroconf", integration_manifest["dependencies"])
+                                connection = archive.read("yajarvis/connection.py").decode("utf-8")
+                                self.assertIn("async_get_instance", connection)
+                                self.assertNotIn("async_get_async_instance", connection)
                             continue
                         manifest = json.loads(archive.read("plugin.json"))
                         binary = archive.read("yajarvis-ha")
