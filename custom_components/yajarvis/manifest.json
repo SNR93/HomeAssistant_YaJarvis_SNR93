@@ -1,7 +1,7 @@
 {
   "domain": "yajarvis",
   "name": "YaJarvis",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "documentation": "https://docs.neewfpv.com/yajarvis/dev/",
   "issue_tracker": "https://github.com/SNR93/HomeAssistant_YaJarvis_SNR93/issues",
   "codeowners": [],

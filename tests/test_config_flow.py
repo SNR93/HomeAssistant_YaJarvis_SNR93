@@ -87,6 +87,27 @@ class ConfigFlowTests(unittest.TestCase):
         self.assertEqual(result["title"], "Колонка кухня")
         self.assertEqual(result["data"]["device_id"], "speaker-123")
 
+    def test_zeroconf_step_uses_home_assistant_service_info(self):
+        flow = YaJarvisConfigFlow()
+        discovery_info = types.SimpleNamespace(
+            host="192.168.1.40",
+            port=9393,
+            properties={
+                "id": "speaker-123",
+                "name": "YaJarvis Kitchen",
+                "model": "lite",
+                "protocol": "1",
+            },
+        )
+
+        result = asyncio.run(flow.async_step_zeroconf(discovery_info))
+
+        self.assertEqual(result["type"], "form")
+        self.assertEqual(result["step_id"], "confirm")
+        self.assertEqual(flow._discovery_data["host"], "192.168.1.40")
+        self.assertEqual(flow._discovery_data["port"], 9393)
+        self.assertEqual(flow._discovery_data["device_id"], "speaker-123")
+
     def test_discovery_does_not_create_entry_without_confirmation(self):
         flow = YaJarvisConfigFlow()
 

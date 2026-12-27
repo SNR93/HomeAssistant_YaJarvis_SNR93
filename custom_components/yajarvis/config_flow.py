@@ -25,17 +25,13 @@ class YaJarvisConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_zeroconf(self, discovery_info: Any) -> config_entries.FlowResult:
         """Показать подтверждение для найденной колонки."""
         properties = discovery_info.properties
-        addresses = discovery_info.parsed_scoped_addresses()
-        host = next((address for address in addresses if ":" not in address), None)
-        if not host and addresses:
-            host = addresses[0]
         return await self._async_step_discovered(
             {
-                "device_id": _decode(properties.get(b"id")),
-                "name": _decode(properties.get(b"name")),
-                "model": _decode(properties.get(b"model")),
-                "protocol": _decode(properties.get(b"protocol")),
-                "host": host,
+                "device_id": _decode(properties.get("id")),
+                "name": _decode(properties.get("name")),
+                "model": _decode(properties.get("model")),
+                "protocol": _decode(properties.get("protocol")),
+                "host": discovery_info.host,
                 "port": discovery_info.port,
             }
         )
@@ -89,5 +85,9 @@ class YaJarvisConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return self._entry_data
 
 
-def _decode(value: bytes | None) -> str:
-    return value.decode("utf-8", "replace").strip() if value else ""
+def _decode(value: Any) -> str:
+    if isinstance(value, bytes):
+        return value.decode("utf-8", "replace").strip()
+    if isinstance(value, str):
+        return value.strip()
+    return ""

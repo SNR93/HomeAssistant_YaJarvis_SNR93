@@ -8,6 +8,7 @@ use tokio_tungstenite::{accept_async, tungstenite::Message};
 use uuid::Uuid;
 
 const SERVICE_TYPE: &str = "_yajarvis-ha._tcp.local.";
+const WEBSOCKET_PORT: u16 = 9393;
 const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 const MAX_TEXT_CHARS: usize = 2000;
 
@@ -100,9 +101,15 @@ async fn run_listener(device_id: String, name: String, model: String, host: proc
     let bind_ip = match probe.local_addr() { Ok(address) => address.ip(), Err(error) => { eprintln!("interface address failed: {error}"); return; } };
     let std::net::IpAddr::V4(bind_ip) = bind_ip else { eprintln!("No IPv4 LAN interface available"); return; };
     if !bind_ip.is_private() { eprintln!("No private LAN interface available"); return; }
-    let listener = match TcpListener::bind((bind_ip, 0)).await {
+    let listener = match TcpListener::bind((bind_ip, WEBSOCKET_PORT)).await {
         Ok(listener) => listener,
-        Err(error) => { eprintln!("Home Assistant listener bind failed: {error}"); return; }
+        Err(port_error) => {
+            eprintln!("WebSocket port {WEBSOCKET_PORT} unavailable, selecting a free port: {port_error}");
+            match TcpListener::bind((bind_ip, 0)).await {
+                Ok(listener) => listener,
+                Err(error) => { eprintln!("Home Assistant listener bind failed: {error}"); return; }
+            }
+        }
     };
     let port = match listener.local_addr() { Ok(address) => address.port(), Err(error) => { eprintln!("listener address failed: {error}"); return; } };
     let properties = [
