@@ -78,10 +78,12 @@ class SpeakerManager:
         self.speakers.clear()
 
     @callback
-    def _service_changed(self, zc: Any, service_type: str, name: str, state: ServiceStateChange) -> None:
+    def _service_changed(
+        self, zeroconf: Any, service_type: str, name: str, state: ServiceStateChange
+    ) -> None:
         if state is ServiceStateChange.Removed:
             return
-        self.hass.async_create_task(self._resolve_service(zc, service_type, name))
+        self.hass.async_create_task(self._resolve_service(zeroconf, service_type, name))
 
     async def _resolve_service(self, zc: Any, service_type: str, name: str) -> None:
         info = AsyncServiceInfo(service_type, name)
