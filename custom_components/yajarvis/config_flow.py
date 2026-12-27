@@ -1,4 +1,4 @@
-"""Автоматическое создание единственной записи интеграции по Zeroconf."""
+"""Настройка интеграции и автоматическое обнаружение колонок по Zeroconf."""
 
 from __future__ import annotations
 
@@ -11,6 +11,17 @@ from .const import DOMAIN
 
 class YaJarvisConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> config_entries.FlowResult:
+        """Создать запись интеграции из интерфейса Home Assistant."""
+        if user_input is None:
+            await self.async_set_unique_id(DOMAIN)
+            self._abort_if_unique_id_configured()
+            return self.async_show_form(step_id="user")
+        self._abort_if_unique_id_configured()
+        return self.async_create_entry(title="YaJarvis", data={})
 
     async def async_step_zeroconf(self, discovery_info: Any) -> config_entries.FlowResult:
         properties = discovery_info.properties

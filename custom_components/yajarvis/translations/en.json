@@ -5,6 +5,10 @@
       "invalid_discovery_data": "The YaJarvis discovery record is invalid or uses an unsupported protocol."
     },
     "step": {
+      "user": {
+        "title": "Connect YaJarvis",
+        "description": "Add the integration. YaJarvis speakers on the local network will be discovered automatically."
+      },
       "zeroconf": {
         "title": "YaJarvis speaker discovered",
         "description": "The integration automatically registers YaJarvis speakers on the local network."
