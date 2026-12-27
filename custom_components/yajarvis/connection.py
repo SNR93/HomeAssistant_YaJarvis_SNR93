@@ -22,6 +22,7 @@ from zeroconf.asyncio import AsyncServiceBrowser, AsyncServiceInfo
 
 from .const import (
     DOMAIN,
+    MAX_MESSAGE_BYTES,
     PROTOCOL_VERSION,
     SERVICE_TYPE,
     SUPPORTED_ACTIONS,
