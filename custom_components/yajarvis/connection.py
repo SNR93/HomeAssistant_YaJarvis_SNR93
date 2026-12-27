@@ -217,6 +217,15 @@ class SpeakerManager:
                                 ports[index + 1],
                             )
                             continue
+                    except Exception as err:
+                        last_error = err
+                        _LOGGER.exception(
+                            "Непредвиденная ошибка WebSocket-цикла для колонки «%s» на %s",
+                            speaker.name,
+                            endpoint,
+                        )
+                        if index + 1 < len(ports):
+                            continue
                 if last_error is not None and not speaker.connection_error_logged:
                     _LOGGER.warning(
                         "Не удалось подключиться к WebSocket YaJarvis «%s» "
@@ -246,13 +255,17 @@ class SpeakerManager:
 
     async def _run_websocket_session(self, speaker: Speaker, port: int) -> None:
         session = async_get_clientsession(self.hass)
-        async with session.ws_connect(
-            _websocket_url(speaker.host, port),
-            heartbeat=30,
-            receive_timeout=40,
-            max_msg_size=MAX_MESSAGE_BYTES,
-            compress=0,
-        ) as websocket:
+        websocket = await asyncio.wait_for(
+            session.ws_connect(
+                _websocket_url(speaker.host, port),
+                heartbeat=30,
+                receive_timeout=40,
+                max_msg_size=MAX_MESSAGE_BYTES,
+                compress=0,
+            ),
+            timeout=10,
+        )
+        async with websocket:
             speaker.socket = websocket
             request_id = "ha:info"
             await websocket.send_json({"v": 1, "id": request_id, "type": "request", "method": "speaker.info", "params": {}})
