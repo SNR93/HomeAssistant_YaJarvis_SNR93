@@ -1,3 +1,4 @@
+import ast
 import json
 import re
 import struct
@@ -49,7 +50,17 @@ class ReleaseArtifactTests(unittest.TestCase):
                                 connection = archive.read("yajarvis/connection.py").decode("utf-8")
                                 self.assertIn("async_get_instance", connection)
                                 self.assertNotIn("async_get_async_instance", connection)
-                                self.assertIn("self, zeroconf: Any", connection)
+                                module = ast.parse(connection)
+                                callback = next(
+                                    node
+                                    for node in ast.walk(module)
+                                    if isinstance(node, ast.FunctionDef)
+                                    and node.name == "_service_changed"
+                                )
+                                self.assertEqual(
+                                    [argument.arg for argument in callback.args.args],
+                                    ["self", "zeroconf", "service_type", "name", "state_change"],
+                                )
                                 self.assertIn("yajarvis/brand/icon.png", archive.namelist())
                             continue
                         manifest = json.loads(archive.read("plugin.json"))
