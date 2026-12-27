@@ -1,0 +1,15 @@
+{
+  "id": "homeassistant-snr93",
+  "name": "Home Assistant SNR93",
+  "version": "0.1.0",
+  "kind": "rust",
+  "api": 2,
+  "min_core": "0.11.2",
+  "main": "yajarvis-ha",
+  "category": "home",
+  "icon": "home",
+  "description": "Интеграция YaJarvis с Home Assistant в локальной сети",
+  "permissions": ["say", "tools"],
+  "provides": [],
+  "settings": []
+}

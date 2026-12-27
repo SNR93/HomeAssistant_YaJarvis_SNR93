@@ -1,0 +1,14 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "Интеграция YaJarvis уже настроена.",
+      "invalid_discovery_data": "Объявление колонки YaJarvis некорректно или использует неподдерживаемый протокол."
+    },
+    "step": {
+      "zeroconf": {
+        "title": "Найдена колонка YaJarvis",
+        "description": "Интеграция автоматически зарегистрирует колонки YaJarvis в локальной сети."
+      }
+    }
+  }
+}

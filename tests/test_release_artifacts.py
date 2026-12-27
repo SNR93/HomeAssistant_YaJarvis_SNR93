@@ -1,0 +1,57 @@
+import json
+import re
+import struct
+import unittest
+from pathlib import Path
+from zipfile import ZipFile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class ReleaseArtifactTests(unittest.TestCase):
+    def test_release_tree_and_archives(self):
+        releases = ROOT / "releases"
+        self.assertEqual(
+            {path.name for path in releases.iterdir() if path.is_dir()},
+            {"HomeAssistant", "YaJarvis"},
+        )
+        current_versions = {
+            "HomeAssistant": json.loads(
+                (ROOT / "custom_components" / "yajarvis" / "manifest.json").read_text(encoding="utf-8")
+            )["version"],
+            "YaJarvis": json.loads((ROOT / "plugin.json").read_text(encoding="utf-8"))["version"],
+        }
+        for component in ("HomeAssistant", "YaJarvis"):
+            component_dir = releases / component
+            version_dirs = [path for path in component_dir.iterdir() if path.is_dir()]
+            self.assertTrue(version_dirs)
+            self.assertTrue(all(re.fullmatch(r"\d+\.\d+\.\d+", path.name) for path in version_dirs))
+            self.assertIn(current_versions[component], {path.name for path in version_dirs})
+            for release_dir in version_dirs:
+                version = release_dir.name
+                archive_names = (
+                    {"yajarvis-home-assistant.zip"}
+                    if component == "HomeAssistant"
+                    else {"jarvis-plugin-arm64.zip", "jarvis-plugin-armv7.zip"}
+                )
+                self.assertEqual({path.name for path in release_dir.iterdir()}, archive_names)
+                for archive_name in archive_names:
+                    with ZipFile(release_dir / archive_name) as archive:
+                        self.assertIsNone(archive.testzip())
+                        if component == "HomeAssistant":
+                            self.assertIn("yajarvis/manifest.json", archive.namelist())
+                            continue
+                        manifest = json.loads(archive.read("plugin.json"))
+                        binary = archive.read("yajarvis-ha")
+                        mode = (archive.getinfo("yajarvis-ha").external_attr >> 16) & 0o777
+                        machine = struct.unpack("<H", binary[18:20])[0]
+                        arch = {183: "arm64", 40: "armv7"}[machine]
+                        self.assertEqual(archive_name, f"jarvis-plugin-{arch}.zip")
+                        self.assertEqual(manifest["version"], version)
+                        self.assertEqual(manifest["arch"], arch)
+                        self.assertEqual(mode, 0o755)
+
+
+if __name__ == "__main__":
+    unittest.main()
