@@ -35,6 +35,17 @@ class YaJarvisNotifyEntity(NotifyEntity):
         return bool(speaker and speaker.available)
 
     @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        speaker = self.manager.speakers.get(self.device_id)
+        if speaker is None:
+            return {}
+        return {
+            "websocket_url": self.manager.websocket_url(speaker),
+            "advertised_port": speaker.port,
+            "connected_port": speaker.connected_port,
+        }
+
+    @property
     def device_info(self) -> DeviceInfo:
         speaker = self.manager.speakers[self.device_id]
         return DeviceInfo(

@@ -20,7 +20,13 @@ from homeassistant.helpers.entity_registry import async_get as async_get_entity_
 from zeroconf import ServiceStateChange
 from zeroconf.asyncio import AsyncServiceBrowser, AsyncServiceInfo
 
-from .const import DOMAIN, PROTOCOL_VERSION, SERVICE_TYPE, SUPPORTED_ACTIONS
+from .const import (
+    DOMAIN,
+    PROTOCOL_VERSION,
+    SERVICE_TYPE,
+    SUPPORTED_ACTIONS,
+    websocket_port_candidates,
+)
 from .protocol import decode_frame, validate_text
 
 _LOGGER = logging.getLogger(__name__)
@@ -29,6 +35,13 @@ _LOGGER = logging.getLogger(__name__)
 def _norm(value: str) -> str:
     value = value.casefold().replace("ё", "е")
     return re.sub(r"[^\w]+", " ", value, flags=re.UNICODE).strip()
+
+
+def _websocket_url(host: str, port: int) -> str:
+    """Форматировать URL с поддержкой IPv6-адресов."""
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    return f"ws://{host}:{port}/v1/ws"
 
 
 @dataclass
@@ -47,6 +60,7 @@ class Speaker:
     write_lock: asyncio.Lock | None = None
     queued_notifications: int = 0
     connection_error_logged: bool = False
+    connected_port: int | None = None
 
 
 class SpeakerManager:
@@ -118,6 +132,14 @@ class SpeakerManager:
                 return
             if not self._is_already_configured(device_id):
                 return
+            _LOGGER.info(
+                "Обнаружена колонка YaJarvis «%s»: WebSocket ws://%s:%s/v1/ws "
+                "(стандартный порт %s)",
+                device_name or f"YaJarvis {device_id[:8]}",
+                host,
+                info.port,
+                websocket_port_candidates(info.port)[0],
+            )
             self.add_speaker(device_id, device_name or f"YaJarvis {device_id[:8]}", model, host, info.port)
         except (OSError, ValueError) as err:
             _LOGGER.debug("Ошибка чтения объявления YaJarvis: %s", err)
@@ -165,74 +187,50 @@ class SpeakerManager:
     async def _connection_loop(self, speaker: Speaker) -> None:
         delay = 1.0
         while not self._closed:
+            ports = websocket_port_candidates(speaker.port)
+            last_error: Exception | None = None
             try:
-                session = async_get_clientsession(self.hass)
-                async with session.ws_connect(
-                    f"ws://{speaker.host}:{speaker.port}/v1/ws",
-                    heartbeat=30,
-                    receive_timeout=40,
-                    max_msg_size=MAX_MESSAGE_BYTES,
-                    compress=0,
-                ) as websocket:
-                    speaker.socket = websocket
-                    request_id = "ha:info"
-                    await websocket.send_json({"v": 1, "id": request_id, "type": "request", "method": "speaker.info", "params": {}})
-                    info = await asyncio.wait_for(websocket.receive_json(), timeout=5)
-                    if info.get("id") != request_id or info.get("ok") is not True or info.get("result", {}).get("device_id") != speaker.device_id:
-                        raise ValueError("Несовпадение ID или версии устройства")
-                    if info["result"].get("protocol") != PROTOCOL_VERSION:
-                        raise ValueError("Несовместимая версия протокола")
-                    speaker.available = True
-                    speaker.connection_error_logged = False
-                    delay = 1.0
-                    await self._refresh_entities()
-                    request_tasks: set[asyncio.Task[None]] = set()
-                    async for message in websocket:
-                        if message.type in (WSMsgType.CLOSED, WSMsgType.ERROR):
-                            break
-                        if message.type == WSMsgType.TEXT:
-                            try:
-                                envelope = decode_frame(message.data)
-                            except (json.JSONDecodeError, ValueError):
-                                await websocket.close()
-                                break
-                            if envelope["type"] == "response":
-                                await self._handle_message(speaker, websocket, message.data)
-                                continue
-                            if len(request_tasks) >= 8:
-                                async with speaker.write_lock:
-                                    await websocket.send_json({
-                                        "v": 1,
-                                        "id": envelope["id"],
-                                        "type": "response",
-                                        "ok": False,
-                                        "error": {"code": "BUSY", "message": "Слишком много одновременных запросов"},
-                                    })
-                                continue
-                            task = self.hass.async_create_task(self._handle_message(speaker, websocket, message.data))
-                            request_tasks.add(task)
-                            task.add_done_callback(request_tasks.discard)
-                        elif message.type == WSMsgType.BINARY:
-                            break
-                    for task in request_tasks:
-                        task.cancel()
-                    if request_tasks:
-                        await asyncio.gather(*request_tasks, return_exceptions=True)
-            except asyncio.CancelledError:
-                raise
-            except (ClientError, asyncio.TimeoutError, ValueError, OSError) as err:
-                if not speaker.connection_error_logged:
+                for index, port in enumerate(ports):
+                    endpoint = _websocket_url(speaker.host, port)
+                    try:
+                        _LOGGER.info(
+                            "Подключаюсь к WebSocket колонки «%s»: %s",
+                            speaker.name,
+                            endpoint,
+                        )
+                        await self._run_websocket_session(speaker, port)
+                        last_error = None
+                        speaker.connection_error_logged = False
+                        delay = 1.0
+                        break
+                    except asyncio.CancelledError:
+                        raise
+                    except (ClientError, asyncio.TimeoutError, ValueError, OSError) as err:
+                        last_error = err
+                        if index + 1 < len(ports):
+                            _LOGGER.info(
+                                "WebSocket на порту %s не подошёл для «%s» (%s); "
+                                "пробую объявленный mDNS порт %s",
+                                port,
+                                speaker.name,
+                                err,
+                                ports[index + 1],
+                            )
+                            continue
+                if last_error is not None and not speaker.connection_error_logged:
                     _LOGGER.warning(
-                        "Не удалось подключиться к YaJarvis «%s» по адресу %s:%s: %s",
+                        "Не удалось подключиться к WebSocket YaJarvis «%s» "
+                        "(адрес %s, порты %s): %s",
                         speaker.name,
                         speaker.host,
-                        speaker.port,
-                        err,
+                        ", ".join(str(port) for port in ports),
+                        last_error,
                     )
                     speaker.connection_error_logged = True
             finally:
                 speaker.socket = None
                 speaker.available = False
+                speaker.connected_port = None
                 for future in (speaker.pending or {}).values():
                     if not future.done():
                         future.set_exception(RuntimeError("Соединение с колонкой потеряно"))
@@ -241,6 +239,74 @@ class SpeakerManager:
             await self._refresh_entities()
             await asyncio.sleep(min(60, delay) * random.uniform(0.85, 1.15))
             delay = min(60, delay * 2)
+
+    def websocket_url(self, speaker: Speaker, port: int | None = None) -> str:
+        """Вернуть адрес WebSocket для сущности и журнала."""
+        return _websocket_url(speaker.host, port or speaker.connected_port or speaker.port)
+
+    async def _run_websocket_session(self, speaker: Speaker, port: int) -> None:
+        session = async_get_clientsession(self.hass)
+        async with session.ws_connect(
+            _websocket_url(speaker.host, port),
+            heartbeat=30,
+            receive_timeout=40,
+            max_msg_size=MAX_MESSAGE_BYTES,
+            compress=0,
+        ) as websocket:
+            speaker.socket = websocket
+            request_id = "ha:info"
+            await websocket.send_json({"v": 1, "id": request_id, "type": "request", "method": "speaker.info", "params": {}})
+            info = await asyncio.wait_for(websocket.receive_json(), timeout=5)
+            if info.get("id") != request_id or info.get("ok") is not True or info.get("result", {}).get("device_id") != speaker.device_id:
+                raise ValueError("Несовпадение ID или версии устройства")
+            if info["result"].get("protocol") != PROTOCOL_VERSION:
+                raise ValueError("Несовместимая версия протокола")
+            speaker.connected_port = port
+            speaker.available = True
+            speaker.connection_error_logged = False
+            _LOGGER.info(
+                "WebSocket колонки «%s» подключён: %s",
+                speaker.name,
+                _websocket_url(speaker.host, port),
+            )
+            await self._refresh_entities()
+            request_tasks: set[asyncio.Task[None]] = set()
+            try:
+                async for message in websocket:
+                    if message.type in (WSMsgType.CLOSED, WSMsgType.ERROR):
+                        break
+                    if message.type == WSMsgType.TEXT:
+                        try:
+                            envelope = decode_frame(message.data)
+                        except (json.JSONDecodeError, ValueError):
+                            await websocket.close()
+                            break
+                        if envelope["type"] == "response":
+                            await self._handle_message(speaker, websocket, message.data)
+                            continue
+                        if len(request_tasks) >= 8:
+                            async with speaker.write_lock:
+                                await websocket.send_json({
+                                    "v": 1,
+                                    "id": envelope["id"],
+                                    "type": "response",
+                                    "ok": False,
+                                    "error": {"code": "BUSY", "message": "Слишком много одновременных запросов"},
+                                })
+                            continue
+                        task = self.hass.async_create_task(self._handle_message(speaker, websocket, message.data))
+                        request_tasks.add(task)
+                        task.add_done_callback(request_tasks.discard)
+                    elif message.type == WSMsgType.BINARY:
+                        break
+            finally:
+                for task in request_tasks:
+                    task.cancel()
+                if request_tasks:
+                    await asyncio.gather(*request_tasks, return_exceptions=True)
+                speaker.socket = None
+                speaker.available = False
+                speaker.connected_port = None
 
     async def send_text(self, device_id: str, text: str) -> None:
         speaker = self.speakers.get(device_id)
