@@ -381,6 +381,8 @@ class SpeakerManager:
                 raise RpcError("BAD_REQUEST", "Параметры должны быть JSON-объектом")
             if method == "ha.search":
                 result = await self._search(params)
+            elif method == "ha.areas":
+                result = await self._areas()
             elif method == "ha.state":
                 result = await self._states(params)
             elif method == "ha.action":
@@ -400,11 +402,13 @@ class SpeakerManager:
         query = params.get("query", "")
         area_value = params.get("area", "")
         area_filter = _norm(area_value) if isinstance(area_value, str) else ""
+        area_id_filter = params.get("area_id")
         domain_filter = params.get("domain")
         if (
             not isinstance(query, str)
             or len(query) > 200
             or not isinstance(area_value, str)
+            or (area_id_filter is not None and (not isinstance(area_id_filter, str) or not area_id_filter or len(area_id_filter) > 255))
             or (domain_filter is not None and (not isinstance(domain_filter, str) or domain_filter not in {*SUPPORTED_ACTIONS, "sensor", "binary_sensor"}))
         ):
             raise RpcError("BAD_REQUEST", "Некорректные параметры поиска")
@@ -427,6 +431,8 @@ class SpeakerManager:
                 continue
             device = device_registry.devices.get(entity.device_id) if entity.device_id else None
             area_id = entity.area_id or (device.area_id if device else None)
+            if area_id_filter is not None and area_id != area_id_filter:
+                continue
             area = area_registry.areas.get(area_id) if area_id else None
             area_name = area.name if area else ""
             area_labels = [area_name, *(getattr(area, "aliases", ()) or () if area else ())]
@@ -443,9 +449,15 @@ class SpeakerManager:
             if query_terms and score == 0:
                 continue
             actions = sorted(SUPPORTED_ACTIONS.get(domain, set()))
-            rows.append((score, {"entity_id": entity.entity_id, "name": str(name), "area": area_name, "domain": domain, "state": state.state, "unit": state.attributes.get("unit_of_measurement"), "actions": actions}))
+            rows.append((score, {"entity_id": entity.entity_id, "name": str(name), "area": area_name, "area_id": area_id, "domain": domain, "state": state.state, "unit": state.attributes.get("unit_of_measurement"), "actions": actions}))
         rows.sort(key=lambda row: row[0], reverse=True)
         return {"items": [row for _, row in rows[:limit]], "truncated": len(rows) > limit}
+
+    async def _areas(self) -> dict[str, Any]:
+        """Вернуть комнаты HA для списка выбора в настройках плагина."""
+        registry = async_get_area_registry(self.hass)
+        areas = sorted(registry.areas.values(), key=lambda area: area.name.casefold())
+        return {"items": [{"id": area.id, "name": area.name} for area in areas]}
 
     async def _states(self, params: dict[str, Any]) -> dict[str, Any]:
         ids = params.get("entity_ids")
