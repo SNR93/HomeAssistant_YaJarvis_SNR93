@@ -15,8 +15,14 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.area_registry import async_get as async_get_area_registry
-from homeassistant.helpers.device_registry import async_get as async_get_device_registry
-from homeassistant.helpers.entity_registry import async_get as async_get_entity_registry
+from homeassistant.helpers.device_registry import (
+    async_get as async_get_device_registry,
+    async_get_effective_area_id as async_get_effective_device_area_id,
+)
+from homeassistant.helpers.entity_registry import (
+    async_get as async_get_entity_registry,
+    async_get_effective_area_id as async_get_effective_entity_area_id,
+)
 from zeroconf import ServiceStateChange
 from zeroconf.asyncio import AsyncServiceBrowser, AsyncServiceInfo
 
@@ -150,8 +156,7 @@ class SpeakerManager:
         if self.entry.data.get("first_device_id") == device_id:
             return True
         registry = async_get_device_registry(self.hass)
-        device = registry.async_get_device(identifiers={(DOMAIN, device_id)})
-        return bool(device and self.entry.entry_id in device.config_entries)
+        return registry.async_get_device_by_identifier((DOMAIN, device_id), self.entry.entry_id) is not None
 
     @callback
     def add_speaker(self, device_id: str, name: str, model: str, host: str, port: int) -> None:
@@ -380,9 +385,7 @@ class SpeakerManager:
             if not isinstance(params, dict):
                 raise RpcError("BAD_REQUEST", "Параметры должны быть JSON-объектом")
             if method == "ha.search":
-                result = await self._search(params)
-            elif method == "ha.areas":
-                result = await self._areas()
+                result = await self._search(params, speaker)
             elif method == "ha.state":
                 result = await self._states(params)
             elif method == "ha.action":
@@ -398,16 +401,19 @@ class SpeakerManager:
         async with speaker.write_lock:
             await websocket.send_json(response)
 
-    async def _search(self, params: dict[str, Any]) -> dict[str, Any]:
+    async def _search(self, params: dict[str, Any], speaker: Speaker) -> dict[str, Any]:
         query = params.get("query", "")
         area_value = params.get("area", "")
         area_filter = _norm(area_value) if isinstance(area_value, str) else ""
         area_id_filter = params.get("area_id")
+        speaker_area = params.get("speaker_area", False)
         domain_filter = params.get("domain")
         if (
             not isinstance(query, str)
             or len(query) > 200
             or not isinstance(area_value, str)
+            or not isinstance(speaker_area, bool)
+            or (speaker_area and (area_filter or area_id_filter is not None))
             or (area_id_filter is not None and (not isinstance(area_id_filter, str) or not area_id_filter or len(area_id_filter) > 255))
             or (domain_filter is not None and (not isinstance(domain_filter, str) or domain_filter not in {*SUPPORTED_ACTIONS, "sensor", "binary_sensor"}))
         ):
@@ -418,6 +424,15 @@ class SpeakerManager:
         entity_registry = async_get_entity_registry(self.hass)
         device_registry = async_get_device_registry(self.hass)
         area_registry = async_get_area_registry(self.hass)
+        if speaker_area:
+            speaker_device = device_registry.async_get_device_by_identifier(
+                (DOMAIN, speaker.device_id), self.entry.entry_id
+            )
+            if speaker_device is None:
+                return {"items": [], "truncated": False, "speaker_area_error": "device_not_found"}
+            area_id_filter = async_get_effective_device_area_id(self.hass, speaker_device)
+            if not area_id_filter:
+                return {"items": [], "truncated": False, "speaker_area_error": "unassigned"}
         query_terms = _norm(query).split()
         rows: list[tuple[int, dict[str, Any]]] = []
         for entity in entity_registry.entities.values():
@@ -429,11 +444,11 @@ class SpeakerManager:
             domain = entity.domain
             if domain_filter and domain != domain_filter:
                 continue
-            device = device_registry.devices.get(entity.device_id) if entity.device_id else None
-            area_id = entity.area_id or (device.area_id if device else None)
+            device = device_registry.async_get(entity.device_id) if entity.device_id else None
+            area_id = async_get_effective_entity_area_id(self.hass, entity)
             if area_id_filter is not None and area_id != area_id_filter:
                 continue
-            area = area_registry.areas.get(area_id) if area_id else None
+            area = area_registry.async_get_area(area_id) if area_id else None
             area_name = area.name if area else ""
             area_labels = [area_name, *(getattr(area, "aliases", ()) or () if area else ())]
             if area_filter and not any(area_filter in _norm(str(label)) for label in area_labels):
@@ -452,12 +467,6 @@ class SpeakerManager:
             rows.append((score, {"entity_id": entity.entity_id, "name": str(name), "area": area_name, "area_id": area_id, "domain": domain, "state": state.state, "unit": state.attributes.get("unit_of_measurement"), "actions": actions}))
         rows.sort(key=lambda row: row[0], reverse=True)
         return {"items": [row for _, row in rows[:limit]], "truncated": len(rows) > limit}
-
-    async def _areas(self) -> dict[str, Any]:
-        """Вернуть комнаты HA для списка выбора в настройках плагина."""
-        registry = async_get_area_registry(self.hass)
-        areas = sorted(registry.areas.values(), key=lambda area: area.name.casefold())
-        return {"items": [{"id": area.id, "name": area.name} for area in areas]}
 
     async def _states(self, params: dict[str, Any]) -> dict[str, Any]:
         ids = params.get("entity_ids")
