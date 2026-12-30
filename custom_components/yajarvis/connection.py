@@ -44,6 +44,24 @@ def _norm(value: str) -> str:
     return re.sub(r"[^\w]+", " ", value, flags=re.UNICODE).strip()
 
 
+def _area_label_matches(query: str, label: str) -> bool:
+    query_words = _norm(query).split()
+    label_words = _norm(label).split()
+    if not query_words or not label_words:
+        return False
+    suffixes = ("иями", "ями", "ами", "ого", "ему", "ому", "ую", "юю", "ая", "яя", "ое", "ее", "ые", "ие", "ой", "ей", "ый", "ий", "ом", "ем", "ах", "ях", "ы", "и", "а", "я", "у", "ю", "е")
+
+    def stem(word: str) -> str:
+        for suffix in suffixes:
+            if len(word) - len(suffix) >= 3 and word.endswith(suffix):
+                return word[:-len(suffix)]
+        return word
+
+    if _norm(query) in _norm(label):
+        return True
+    return all(any(stem(word) == stem(candidate) for candidate in label_words) for word in query_words)
+
+
 def _websocket_url(host: str, port: int) -> str:
     """Форматировать URL с поддержкой IPv6-адресов."""
     if ":" in host and not host.startswith("["):
@@ -451,7 +469,7 @@ class SpeakerManager:
             area = area_registry.async_get_area(area_id) if area_id else None
             area_name = area.name if area else ""
             area_labels = [area_name, *(getattr(area, "aliases", ()) or () if area else ())]
-            if area_filter and not any(area_filter in _norm(str(label)) for label in area_labels):
+            if area_filter and not any(_area_label_matches(area_filter, str(label)) for label in area_labels):
                 continue
             name = entity.name or state.attributes.get("friendly_name") or entity.entity_id
             candidates = [str(name), str(state.attributes.get("friendly_name", "")), entity.entity_id]
